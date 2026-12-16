@@ -9,7 +9,7 @@
 //! | WebP | `image`, lossless only | `image` |
 //! | JPEG XL | `zune-jpegxl`, lossless | `jxl-oxide` |
 //! | JPEG XL lossy | `jxl-encoder`, behind the `jxl-lossy` feature (OFF) | — |
-//! | AVIF | `image`'s pure-Rust encoder, behind the `avif` feature | no (P2) |
+//! | AVIF (feature `avif`) | `image` | `heifer` (primary image) |
 //! | BMP, GIF | — | `image` (GIF: first frame) |
 //!
 //! Formats whose feature is disabled are not in [`Format::ALL`], so they do not
@@ -329,9 +329,7 @@ pub fn decode_png(bytes: &[u8]) -> crate::Result<RgbaImage> {
 /// Decodes any image this build supports, working the format out from the
 /// file's magic bytes rather than from its name.
 ///
-/// Every format in SPEC section 9 is lossless-decodable except AVIF, so
-/// opening a file never depends on its extension being right. JPEG XL is not
-/// in `image`'s magic-byte table, so it is checked first.
+/// JPEG XL is not in `image`'s magic-byte table, so it is checked first.
 pub fn decode(bytes: &[u8]) -> crate::Result<RgbaImage> {
     if is_jxl(bytes) {
         return decode_jxl(bytes);
@@ -339,6 +337,15 @@ pub fn decode(bytes: &[u8]) -> crate::Result<RgbaImage> {
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(crate::Error::Io)?;
+    #[cfg(feature = "avif")]
+    if reader.format() == Some(ImageFormat::Avif) {
+        // The editor works in straight sRGB RGBA8, including for 10-bit AVIF.
+        let options = heifer::Options::new().with_fallback_to_coded_color(true);
+        let image = heifer::decode_srgb_rgba8(bytes, &options)
+            .map_err(|err| crate::Error::Avif(err.to_string()))?;
+        return RgbaImage::from_raw(image.width, image.height, image.data)
+            .ok_or_else(|| crate::Error::Avif("invalid pixel buffer".to_owned()));
+    }
     let image = reader.decode().map_err(crate::Error::Codec)?;
     Ok(image.to_rgba8())
 }
@@ -655,34 +662,32 @@ mod tests {
 
     #[cfg(feature = "avif")]
     #[test]
-    fn avif_produces_a_decodable_container_with_the_right_size() {
-        // This build has no AVIF decoder (SPEC section 9 marks it P2), so the
-        // file is checked by its container: the `ftyp` brand and the `ispe`
-        // box, which carries the width and height.
+    fn avif_decodes_to_the_right_size_and_colour() {
         let original = RgbaImage::from_pixel(21, 13, Rgba([10, 200, 30, 255]));
         let bytes = encoded(&original, Format::Avif);
+        assert_eq!(&bytes[4..12], b"ftypavif");
 
-        assert!(&bytes[4..8] == b"ftyp", "not an ISO BMFF container");
-        assert!(
-            bytes.windows(4).any(|window| window == b"avif"),
-            "no avif brand"
-        );
+        let restored = decode(&bytes).expect("AVIF decodes");
+        assert_eq!(restored.dimensions(), original.dimensions());
+        let pixel = restored.get_pixel(10, 6);
+        for channel in 0..3 {
+            assert!(
+                pixel[channel].abs_diff(original[(10, 6)][channel]) <= 5,
+                "{pixel:?}"
+            );
+        }
+        assert_eq!(pixel[3], 255);
+        assert!(decode(&bytes[..12]).is_err(), "truncated AVIF");
+    }
 
-        let ispe = bytes
-            .windows(4)
-            .position(|window| window == b"ispe")
-            .expect("no ispe box");
-        let width = u32::from_be_bytes(
-            bytes[ispe + 8..ispe + 12]
-                .try_into()
-                .expect("ispe width bytes"),
-        );
-        let height = u32::from_be_bytes(
-            bytes[ispe + 12..ispe + 16]
-                .try_into()
-                .expect("ispe height bytes"),
-        );
-        assert_eq!((width, height), (21, 13));
+    #[cfg(feature = "avif")]
+    #[test]
+    fn avif_keeps_straight_alpha() {
+        let original = RgbaImage::from_pixel(16, 16, Rgba([200, 50, 30, 128]));
+        let restored = decode(&encoded(&original, Format::Avif)).expect("AVIF with alpha");
+        let pixel = restored.get_pixel(8, 8);
+        assert!(pixel[3].abs_diff(128) <= 2, "{pixel:?}");
+        assert!(pixel[0].abs_diff(200) <= 5, "{pixel:?}");
     }
 
     #[test]

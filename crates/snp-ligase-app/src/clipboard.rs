@@ -13,6 +13,17 @@
 
 use image::RgbaImage;
 
+/// Keep file and encoded pastes separate from bitmaps. Only bitmaps need
+/// the Windows all-zero-alpha workaround.
+#[derive(Clone)]
+pub(crate) enum ClipboardImage {
+    Pixels(usize, usize, Vec<u8>),
+    #[cfg(all(windows, feature = "avif"))]
+    File(std::path::PathBuf),
+    #[cfg(all(windows, feature = "avif"))]
+    Avif(Vec<u8>),
+}
+
 /// What the app needs from a clipboard.
 ///
 /// A trait only so a test can stand in for the OS one: which handle an
@@ -21,12 +32,10 @@ use image::RgbaImage;
 pub(crate) trait ClipboardOps: Send {
     /// Stores `bytes` (RGBA8, `width × height`) as the clipboard image.
     fn set_image(&mut self, width: usize, height: usize, bytes: Vec<u8>) -> Result<(), String>;
-    /// The clipboard's image as `(width, height, RGBA8 bytes)`.
-    fn get_image(&mut self) -> Result<(usize, usize, Vec<u8>), String>;
+    fn get_image(&mut self) -> Result<ClipboardImage, String>;
 }
 
-/// The OS clipboard: `arboard`, and the only thing in this module that needs
-/// one.
+/// The OS clipboard.
 struct SystemClipboard(arboard::Clipboard);
 
 impl ClipboardOps for SystemClipboard {
@@ -40,13 +49,58 @@ impl ClipboardOps for SystemClipboard {
             .map_err(|err| err.to_string())
     }
 
-    fn get_image(&mut self) -> Result<(usize, usize, Vec<u8>), String> {
-        let image = self
-            .0
-            .get_image()
-            .map_err(|err| format!("The clipboard holds no image ({err})."))?;
-        Ok((image.width, image.height, image.bytes.into_owned()))
+    fn get_image(&mut self) -> Result<ClipboardImage, String> {
+        match self.0.get_image() {
+            Ok(image) => Ok(ClipboardImage::Pixels(
+                image.width,
+                image.height,
+                image.bytes.into_owned(),
+            )),
+            Err(err) => {
+                #[cfg(all(windows, feature = "avif"))]
+                if let Some(image) = self.avif() {
+                    return Ok(image);
+                }
+                Err(format!("The clipboard holds no image ({err})."))
+            }
+        }
     }
+}
+
+#[cfg(all(windows, feature = "avif"))]
+impl SystemClipboard {
+    /// arboard's Windows image reader only tries PNG and DIBV5. A viewer
+    /// can instead offer encoded data or the original file (CF_HDROP).
+    fn avif(&mut self) -> Option<ClipboardImage> {
+        use clipboard_win::{formats::RawData, get_clipboard, is_format_avail, register_format};
+
+        for name in ["image/avif", "AVIF"] {
+            if let Some(format) = register_format(name)
+                && is_format_avail(format.get())
+                && let Ok(bytes) = get_clipboard(RawData(format.get()))
+            {
+                return Some(ClipboardImage::Avif(bytes));
+            }
+        }
+
+        avif_file(&self.0.get().file_list().ok()?)
+    }
+}
+
+/// Only accept one drive-qualified file from CF_HDROP. Never treat clipboard
+/// text as a filename or follow UNC or device paths from another application.
+#[cfg(all(windows, feature = "avif"))]
+fn avif_file(files: &[std::path::PathBuf]) -> Option<ClipboardImage> {
+    use std::path::{Component, Prefix};
+
+    let [path] = files else { return None };
+    let Component::Prefix(prefix) = path.components().next()? else {
+        return None;
+    };
+    (matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        && path.is_absolute()
+        && path.extension()?.eq_ignore_ascii_case("avif"))
+    .then(|| ClipboardImage::File(path.clone()))
 }
 
 /// The app's clipboard: one OS handle, opened on first use and kept.
@@ -128,21 +182,26 @@ impl ClipboardHandle {
     /// The clipboard's image (SPEC 7.1: Ctrl+V and "Paste Image into This
     /// Tab").
     pub fn image(&mut self) -> Result<RgbaImage, String> {
-        let (width, height, mut bytes) = self
+        let image = self
             .shared
             .lock()
             .map_err(|_| "clipboard lock poisoned".to_owned())?
             .ops()?
             .get_image()?;
-        // 32-bit DIBs from other applications often carry an all-zero alpha
-        // channel, which would make the whole picture transparent.
-        if !bytes.is_empty() && bytes.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
-            for pixel in bytes.as_chunks_mut::<4>().0 {
-                pixel[3] = 255;
+        // The clipboard lock is released before file I/O or decoding.
+        match image {
+            ClipboardImage::Pixels(width, height, bytes) => clipboard_pixels(width, height, bytes),
+            #[cfg(all(windows, feature = "avif"))]
+            ClipboardImage::File(path) => {
+                let bytes = std::fs::read(&path)
+                    .map_err(|err| format!("Could not paste {}: {err}", path.display()))?;
+                snp_ligase_core::codec::decode(&bytes).map_err(|err| err.to_string())
+            }
+            #[cfg(all(windows, feature = "avif"))]
+            ClipboardImage::Avif(bytes) => {
+                snp_ligase_core::codec::decode(&bytes).map_err(|err| err.to_string())
             }
         }
-        RgbaImage::from_raw(width as u32, height as u32, bytes)
-            .ok_or_else(|| "The clipboard image could not be read.".to_owned())
     }
 
     /// A handle already standing on `ops`, for tests: the app's paste and copy
@@ -155,6 +214,18 @@ impl ClipboardHandle {
             shared: std::sync::Arc::new(std::sync::Mutex::new(ClipboardState { ops: Some(ops) })),
         }
     }
+}
+
+fn clipboard_pixels(width: usize, height: usize, mut bytes: Vec<u8>) -> Result<RgbaImage, String> {
+    // 32-bit DIBs from other applications often carry an all-zero alpha
+    // channel, which would make the whole picture transparent.
+    if !bytes.is_empty() && bytes.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
+        for pixel in bytes.as_chunks_mut::<4>().0 {
+            pixel[3] = 255;
+        }
+    }
+    RgbaImage::from_raw(width as u32, height as u32, bytes)
+        .ok_or_else(|| "The clipboard image could not be read.".to_owned())
 }
 
 /// A stand-in for the OS clipboard (tests only). It records what the app did
@@ -171,7 +242,7 @@ struct FakeClipboardState {
     /// Every image the app copied, in order.
     copied: Vec<(usize, usize, Vec<u8>)>,
     /// The image the next paste returns.
-    image: Option<(usize, usize, Vec<u8>)>,
+    image: Option<ClipboardImage>,
     /// How many copies are refused first, like a clipboard another program
     /// holds open.
     refusals: usize,
@@ -186,7 +257,11 @@ impl FakeClipboard {
 
     /// What the next paste hands back.
     pub fn set_paste_image(&self, width: usize, height: usize, bytes: Vec<u8>) {
-        self.state.lock().unwrap().image = Some((width, height, bytes));
+        self.set_paste(ClipboardImage::Pixels(width, height, bytes));
+    }
+
+    pub fn set_paste(&self, image: ClipboardImage) {
+        self.state.lock().unwrap().image = Some(image);
     }
 
     /// Refuses the next `count` copies, the way Windows does while another
@@ -208,7 +283,7 @@ impl ClipboardOps for FakeClipboard {
         Ok(())
     }
 
-    fn get_image(&mut self) -> Result<(usize, usize, Vec<u8>), String> {
+    fn get_image(&mut self) -> Result<ClipboardImage, String> {
         self.state
             .lock()
             .unwrap()
@@ -231,13 +306,30 @@ mod tests {
             Err("the fake refuses to copy".to_owned())
         }
 
-        fn get_image(&mut self) -> Result<(usize, usize, Vec<u8>), String> {
+        fn get_image(&mut self) -> Result<ClipboardImage, String> {
             Err("The clipboard holds no image (empty).".to_owned())
         }
     }
 
     fn pixel() -> RgbaImage {
         RgbaImage::from_raw(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 255]).expect("a 2×1 image")
+    }
+
+    #[cfg(all(windows, feature = "avif"))]
+    #[test]
+    fn avif_file_paste_accepts_one_local_avif() {
+        let local = std::path::PathBuf::from(r"C:\Pictures\photo.AVIF");
+        assert!(
+            matches!(avif_file(std::slice::from_ref(&local)), Some(ClipboardImage::File(path)) if path == local)
+        );
+        assert!(avif_file(&[local.clone(), local]).is_none());
+        for path in [
+            r"C:\note.txt",
+            r"relative.avif",
+            r"\\server\share\image.avif",
+        ] {
+            assert!(avif_file(&[path.into()]).is_none(), "{path}");
+        }
     }
 
     /// LINUX_SUPPORT.md L0c item 6: the copy and the paste after it go through

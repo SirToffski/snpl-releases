@@ -16,7 +16,8 @@ publish = false
 # whole workspace resolves to one copy of each crate.
 [workspace.dependencies]
 # Internal crates.
-snp-ligase-core = { path = "crates/snp-ligase-core" }
+# The app chooses the optional codecs. The platform only needs core's types.
+snp-ligase-core = { path = "crates/snp-ligase-core", default-features = false }
 snp-ligase-platform = { path = "crates/snp-ligase-platform" }
 
 # GUI.
@@ -38,6 +39,7 @@ cosmic-text = "0.19.0"
 # level so each member enables exactly the formats it uses; snp-ligase-core
 # owns the codec list of SPEC section 9.
 image = { version = "0.25.10", default-features = false }
+heifer = { version = "1.6.2", default-features = false, features = ["avif"] }
 zune-jpegxl = "0.5.2"
 # zune-jpegxl's option types (EncoderOptions, ColorSpace, BitDepth) live here;
 # it is the same zune family and the same MIT/Apache-2.0/Zlib license.
@@ -56,6 +58,7 @@ windows = "0.62.2"
 global-hotkey = "0.8.0"
 tray-icon = "0.26.1"
 arboard = "3.6.1"
+clipboard-win = "5.4.1"
 rfd = "0.17.2"
 
 # Configuration.

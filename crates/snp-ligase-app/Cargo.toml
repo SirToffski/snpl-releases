@@ -12,9 +12,8 @@ path = "src/main.rs"
 
 [features]
 default = ["avif"]
-# The pure-Rust AVIF encoder inside snp-ligase-core's `image`, on by default
-# per SPEC section 9. Turning it off drops AVIF from the Save dialog too.
-avif = ["snp-ligase-core/avif"]
+# AVIF input and output, including the Open and Save dialog filters.
+avif = ["snp-ligase-core/avif", "dep:clipboard-win"]
 # AGPL-3.0 lossy JPEG XL, forwarded to core. OFF by default; never enabled
 # without the human's approval (SPEC section 3).
 jxl-lossy = ["snp-ligase-core/jxl-lossy"]
@@ -59,6 +58,8 @@ rfd.workspace = true
 # target must configure without them: no tray icon on Linux for now
 # (LINUX_SUPPORT.md section 1), and `tray-icon` builds against GTK there.
 [target.'cfg(windows)'.dependencies]
+# The same backend as arboard, for registered AVIF formats it doesn't expose.
+clipboard-win = { workspace = true, optional = true }
 # The tray icon and its menu (SPEC 6.1).
 tray-icon.workspace = true
 # Only used in the one clearly-marked `#[cfg(windows)]` spot that borrows the

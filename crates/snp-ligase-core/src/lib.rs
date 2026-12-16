@@ -53,6 +53,11 @@ pub enum Error {
     #[error("JPEG XL codec error: {0}")]
     Jxl(String),
 
+    /// The AVIF decoder failed.
+    #[cfg(feature = "avif")]
+    #[error("AVIF decode error: {0}")]
+    Avif(String),
+
     /// Reading image bytes off a reader failed.
     #[error("could not read image data: {0}")]
     Io(#[from] std::io::Error),

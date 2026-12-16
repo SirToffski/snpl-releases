@@ -2160,6 +2160,37 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "heifer"
+version = "1.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d56ab46bc27fdd57553f7c80fb6670271e130662f00b6a826586ac4908ae0842"
+dependencies = [
+ "brotli-decompressor",
+ "heifer-av1-dec",
+ "heifer-isobmff",
+ "miniz_oxide 0.8.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "heifer-av1-dec"
+version = "1.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47bbea16954f8ba8ba75cedc53eaea33941add728d27886fd2e6f84e50587296"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "heifer-isobmff"
+version = "1.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "235adf685e832d20b31bddcfbab4586a960f9f1ebb9a918aa5c8271bad0bed73"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4612,6 +4643,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "chrono",
+ "clipboard-win",
  "directories",
  "eframe",
  "egui",
@@ -4639,6 +4671,7 @@ version = "0.3.5"
 dependencies = [
  "cosmic-text",
  "half",
+ "heifer",
  "image",
  "jxl-encoder",
  "jxl-oxide",

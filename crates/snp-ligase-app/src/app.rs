@@ -1590,18 +1590,18 @@ impl SnpLigaseApp {
 
     /// File > Open: the native dialog.
     fn action_open(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
+        // Windows shows only the first filter initially. Include every input
+        // format there so opening an AVIF does not require a filter change.
+        let extensions: Vec<_> = OPEN_FILTERS.iter().flat_map(|(_, exts)| *exts).collect();
+        let mut dialog = rfd::FileDialog::new()
             .set_title("Open image")
-            .add_filter("PNG", &["png"])
-            .add_filter("JPEG", &["jpg", "jpeg"])
-            .add_filter("BMP", &["bmp"])
-            .add_filter("GIF", &["gif"])
-            .add_filter("WebP", &["webp"])
-            .pick_file()
-        else {
-            return;
-        };
-        self.open_file(&path);
+            .add_filter("Images", &extensions);
+        for &(name, extensions) in OPEN_FILTERS {
+            dialog = dialog.add_filter(name, extensions);
+        }
+        if let Some(path) = dialog.pick_file() {
+            self.open_file(&path);
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -3774,6 +3774,18 @@ fn property_label(property: &StyleProperty, tool: Tool) -> String {
         tool.name()
     )
 }
+
+/// Input formats include the decode-only BMP and GIF formats.
+const OPEN_FILTERS: &[(&str, &[&str])] = &[
+    ("PNG", codec::Format::Png.extensions()),
+    ("JPEG", codec::Format::Jpeg.extensions()),
+    ("BMP", &["bmp"]),
+    ("GIF", &["gif"]),
+    ("WebP", codec::Format::WebP.extensions()),
+    ("JPEG XL", codec::Format::Jxl.extensions()),
+    #[cfg(feature = "avif")]
+    ("AVIF", codec::Format::Avif.extensions()),
+];
 
 /// Loads an image from disk (SPEC 7.1).
 fn load_image(path: &Path) -> Result<Document, String> {
@@ -6936,6 +6948,52 @@ mod tests {
 
     // The clipboard (LINUX_SUPPORT.md L0c items 5-7)
     // ---------------------------------------------------------------------
+
+    #[test]
+    fn open_offers_avif_only_when_enabled() {
+        assert_eq!(
+            OPEN_FILTERS
+                .iter()
+                .any(|(name, exts)| *name == "AVIF" && exts.contains(&"avif")),
+            cfg!(feature = "avif")
+        );
+    }
+
+    #[cfg(all(windows, feature = "avif"))]
+    #[test]
+    fn avif_open_and_paste_have_the_same_pixels_but_only_open_keeps_the_path() {
+        use crate::clipboard::ClipboardImage;
+
+        let folder = temp_folder("open-paste-avif");
+        let path = folder.join("copy.AVIF");
+        let original = RgbaImage::from_pixel(17, 9, image::Rgba([10, 20, 30, 0]));
+        let bytes = codec::encode_avif(&original, &Default::default()).expect("encode");
+        std::fs::write(&path, &bytes).expect("write");
+        let mut app = app();
+        app.open_file(&path);
+        assert_eq!(app.tabs.len(), 1, "{}", app.status);
+        assert_eq!(app.tabs[0].path(), Some(path.as_path()));
+        assert!(!app.tabs[0].dirty());
+        assert_eq!(
+            app.tabs[0].document.base.dimensions(),
+            original.dimensions()
+        );
+        assert_eq!(app.tabs[0].document.base[(0, 0)][3], 0);
+
+        let fake = FakeClipboard::default();
+        app.clipboard = ClipboardHandle::for_test(Box::new(fake.clone()));
+        for source in [ClipboardImage::File(path), ClipboardImage::Avif(bytes)] {
+            let index = app.tabs.len();
+            fake.set_paste(source);
+            app.run(Action::PasteAsNewTab);
+            assert_eq!(app.tabs.len(), index + 1, "{}", app.status);
+            assert_eq!(app.active, index);
+            let tab = &app.tabs[index];
+            assert!(tab.path().is_none() && tab.dirty());
+            assert_eq!(tab.document.base, app.tabs[0].document.base);
+        }
+        let _ = std::fs::remove_dir_all(folder);
+    }
 
     /// LINUX_SUPPORT.md L0c item 6: File > Copy and the paste after it go
     /// through the one clipboard the app keeps.

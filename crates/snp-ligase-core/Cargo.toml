@@ -8,10 +8,9 @@ publish.workspace = true
 
 [features]
 default = ["avif"]
-# The pure-Rust AVIF encoder inside `image` (ravif), on by default per SPEC
-# section 9. Turning it off drops the format from `codec::Format::ALL`, so it
-# disappears from the Save dialog too.
-avif = ["image/avif", "image/rayon"]
+# AVIF input and output are enabled together. The image/avif feature only
+# supplies the encoder (ravif). Heifer decodes without a system libdav1d.
+avif = ["image/avif", "image/rayon", "dep:heifer"]
 # AGPL-3.0. Only ever used behind this feature, which is OFF by default and must
 # not be enabled without the human's approval (SPEC section 3).
 jxl-lossy = ["dep:jxl-encoder"]
@@ -35,6 +34,7 @@ image = { workspace = true, default-features = false, features = [
     "gif",
     "bmp",
 ] }
+heifer = { workspace = true, optional = true }
 # JPEG XL lossless encode (SPEC section 9's default JXL encoder).
 zune-jpegxl.workspace = true
 # `EncoderOptions`, `ColorSpace` and `BitDepth` for the encoder above.
