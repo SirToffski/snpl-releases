@@ -13,7 +13,7 @@
 %global debug_package %{nil}
 
 Name:           snpl
-Version:        0.3.5
+Version:        0.3.6
 Release:        1%{?dist}
 Summary:        Screenshot and annotation tool (snp-ligase)
 License:        MIT
@@ -87,6 +87,10 @@ install -Dm644 crates/snp-ligase-app/assets/snpl-32.png \
 %{_datadir}/icons/hicolor/32x32/apps/snp-ligase.png
 
 %changelog
+* Tue Dec 15 2026 SirToffski - 0.3.6-1
+- Open AVIF images and paste AVIF files or encoded images on Windows.
+- Add Close All Tabs to the tab context menu.
+
 * Sun Oct 25 2026 SirToffski - 0.3.5-1
 - Windows pass: the editor comes back after a capture (Show editor after
   capture, on by default), captures finish while it is minimized, every drag
