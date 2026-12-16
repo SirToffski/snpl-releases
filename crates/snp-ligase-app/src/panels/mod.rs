@@ -1342,7 +1342,7 @@ pub fn tab_strip(ui: &mut Ui, tabs: &[Tab], active: usize, actions: &mut Vec<Act
                         let selected = index == active;
                         let text = RichText::new(&title).strong();
                         let response = ui.selectable_label(selected, text).on_hover_text(format!(
-                            "{title}\nClick to switch, middle-click to close"
+                            "{title}\nClick to switch, middle-click to close, right-click for options"
                         ));
                         if response.clicked() {
                             actions.push(Action::SelectTab(index));
@@ -1357,6 +1357,8 @@ pub fn tab_strip(ui: &mut Ui, tabs: &[Tab], active: usize, actions: &mut Vec<Act
                                 crate::explorer::blocked(tab.path()),
                                 actions,
                             );
+                            ui.separator();
+                            item(ui, "Close All Tabs", "", Action::CloseAllTabs, true, actions);
                         });
 
                         let close = ui

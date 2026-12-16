@@ -5052,6 +5052,57 @@ mod tests {
     }
 
     #[test]
+    fn middle_click_closes_one_tab_and_the_context_menu_closes_the_rest() {
+        use egui_kittest::kittest::Queryable as _;
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut SnpLigaseApp| app.frame_ui(ui),
+            app_with_rects(3),
+        );
+        harness.run();
+        let title = harness.state().tabs[1].title();
+        harness
+            .get_by_label(&title)
+            .click_button(egui::PointerButton::Middle);
+        harness.run();
+        assert_eq!(harness.state().tabs.len(), 2);
+        assert!(harness.query_by_label(&title).is_none());
+
+        let title = harness.state().tabs[0].title();
+        harness.get_by_label(&title).click_secondary();
+        harness.run();
+        harness.get_by_label("Close All Tabs").click();
+        harness.run();
+        assert!(harness.state().tabs.is_empty());
+        assert!(harness.state().pending_close.is_none());
+    }
+
+    #[test]
+    fn tab_context_menu_closes_all_without_switching_or_skipping_the_unsaved_prompt() {
+        use egui_kittest::kittest::Queryable as _;
+
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut SnpLigaseApp| app.frame_ui(ui),
+            app_with_unsaved(2),
+        );
+        harness.run();
+        for (index, answer) in [(1, "Cancel"), (0, "Discard")] {
+            let title = harness.state().tabs[index].title();
+            harness.get_by_label(&title).click_secondary();
+            harness.run();
+            assert_eq!(harness.state().active, 0);
+            assert!(harness.query_by_label("Close Tab").is_none());
+            harness.get_by_label("Close All Tabs").click();
+            harness.run();
+            assert_eq!(harness.state().tabs.len(), 2);
+            harness.get_by_label(answer).click();
+            harness.run();
+        }
+        assert!(harness.state().tabs.is_empty());
+        assert!(!harness.state().exit);
+    }
+
+    #[test]
     fn cancelling_the_prompt_closes_nothing() {
         let mut app = app_with_rects(1);
         dirty_rectangle(&mut app.tabs[0]);
